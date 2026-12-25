@@ -138,17 +138,18 @@ end
 -- curl request
 ---------------------------------------------------------------------------
 
--- method: 'PUT' (needs opts.file) or 'DELETE'. Returns ok (bool), message (string).
+-- method: 'PUT' (needs opts.file), 'DELETE' or 'GET' (needs opts.outFile; opts.url and
+-- opts.range are optional). Returns ok (bool), message (string).
 local function request(settings, method, key, opts)
   opts = opts or {}
-  local url = M.objectUrl(settings, key)
+  local url = opts.url or M.objectUrl(settings, key)
   local region = trim(settings.region)
   if region == '' then region = 'auto' end
 
   local lastMessage = 'unknown error'
 
   for attempt = 1, MAX_ATTEMPTS do
-    local cfg, out, codeFile, errFile = tempPath('.cfg'), tempPath('.out'), tempPath('.code'), tempPath('.err')
+    local cfg, out, codeFile, errFile = tempPath('.cfg'), opts.outFile or tempPath('.out'), tempPath('.code'), tempPath('.err')
 
     local lines = {
       'silent',
@@ -164,6 +165,10 @@ local function request(settings, method, key, opts)
     if method == 'PUT' then
       lines[#lines + 1] = 'header = ' .. cq('Content-Type: ' .. (opts.contentType or M.contentTypeFor(opts.file)))
       lines[#lines + 1] = 'upload-file = ' .. cq(opts.file)
+    elseif method == 'GET' then
+      if opts.range then
+        lines[#lines + 1] = 'header = ' .. cq('Range: bytes=' .. opts.range)
+      end
     else
       lines[#lines + 1] = 'request = ' .. cq(method)
     end
@@ -188,10 +193,13 @@ local function request(settings, method, key, opts)
 
     local rc = LrTasks.execute(cmd)
     local code = trim(readFile(codeFile))
-    local body = trim(readFile(out))
+    local succeeded = rc == 0 and code:match('^2%d%d$') ~= nil
+    -- A successful GET leaves its (possibly binary) body in opts.outFile for the caller.
+    local body = (succeeded and opts.outFile) and '' or trim(readFile(out))
     local err = trim(readFile(errFile))
 
-    removeFile(cfg); removeFile(out); removeFile(codeFile); removeFile(errFile)
+    removeFile(cfg); removeFile(codeFile); removeFile(errFile)
+    if not (succeeded and opts.outFile) then removeFile(out) end
 
     if rc == 0 and code:match('^2%d%d$') then
       ok = true
@@ -239,6 +247,50 @@ end
 
 function M.delete(settings, key)
   return request(settings, 'DELETE', key)
+end
+
+local function getToString(settings, key, opts)
+  opts.outFile = tempPath('.get')
+  local ok, msg = request(settings, 'GET', key, opts)
+  if not ok then return nil, msg end
+  local data = readFile(opts.outFile)
+  removeFile(opts.outFile)
+  return data
+end
+
+-- First `length` bytes of an object (enough for its EXIF header).
+function M.getHead(settings, key, length)
+  return getToString(settings, key, { range = '0-' .. (length - 1) })
+end
+
+-- Saves an object to destPath. Downloads to a ".part" file first so an interrupted
+-- transfer is never mistaken for a finished one.
+function M.download(settings, key, destPath)
+  local part = destPath .. '.part'
+  local ok, msg = request(settings, 'GET', key, { outFile = part })
+  if not ok then return false, msg end
+  if not LrFileUtils.move(part, destPath) then
+    removeFile(part)
+    return false, 'could not save ' .. destPath
+  end
+  return true
+end
+
+-- Every object key under prefix. Returns an array, or nil and a message.
+function M.list(settings, prefix)
+  local Listing = require 'Listing'
+  local base = M.objectUrl(settings, '')
+  local keys, token = {}, nil
+  repeat
+    local url = base .. '?' .. Listing.query(prefix, token)
+    local xml, msg = getToString(settings, '(list)', { url = url })
+    if not xml then return nil, msg end
+    if not xml:find('<ListBucketResult', 1, true) then
+      return nil, 'unexpected response: ' .. xml:sub(1, 200)
+    end
+    token = Listing.parse(xml, keys)
+  until not token
+  return keys
 end
 
 -- Creates a resized JPEG copy of srcPath in the temp folder. Returns its path, or nil.
