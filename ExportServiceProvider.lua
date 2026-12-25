@@ -42,6 +42,7 @@ provider.exportPresetFields = {
   { key = 'keyPrefix', default = '' },
   { key = 'publicBaseUrl', default = '' },
   { key = 'useCollectionPrefix', default = false },
+  { key = 'keepExistingKeys', default = true },
   { key = 'uploadThumb', default = false },
   { key = 'thumbSize', default = 800 },
   { key = 'insecureTls', default = not WIN_ENV }, -- macOS LibreSSL curl workaround for R2
@@ -131,6 +132,10 @@ function provider.sectionsForTopOfDialog(f, props)
         title = 'Publish: put each collection in its own sub-folder (collection name)',
         value = bind 'useCollectionPrefix',
       }),
+      row('', f:checkbox {
+        title = 'Publish: keep the existing file name in the bucket when re-publishing',
+        value = bind 'keepExistingKeys',
+      }),
       row('Public base URL', f:edit_field { value = bind 'publicBaseUrl', width_in_chars = 34 }),
       row('', f:static_text {
         title = 'Optional, e.g. https://img.example.com - lets Lightroom link to the published photo.',
@@ -214,6 +219,11 @@ function provider.processRenderedPhotos(functionContext, exportContext)
       local path = pathOrMessage
       local leaf = LrPathUtils.leafName(path)
       local key = prefix .. leaf
+      -- Overwrite in place so links and site metadata tied to the object name survive.
+      -- ~= false: services saved before this setting existed get the safe behaviour.
+      if isPublish and props.keepExistingKeys ~= false and rendition.publishedPhotoId then
+        key = rendition.publishedPhotoId
+      end
 
       local ok, message = S3Upload.put(props, path, key)
 

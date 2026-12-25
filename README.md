@@ -21,6 +21,7 @@ The publish service means your bucket can act as a living photo repository, much
 - Optional public base URL so Lightroom can link to the published photo
 - Credentials are passed to curl through a short-lived config file, not on the command line
 - Retries on transient network errors, with a log file for troubleshooting
+- Optional: [connect to a bucket that already has photos](#connecting-to-a-bucket-that-already-has-photos-optional) by scanning, linking and importing them
 
 ## Requirements
 
@@ -46,7 +47,7 @@ The same settings are used by both the Export dialog and the Publish Service dia
 | Region | For example `us-east-1` |
 | Custom endpoint | Leave empty |
 
-The IAM user needs `s3:PutObject` on the bucket, and `s3:DeleteObject` if you want the publish service to remove photos.
+The IAM user needs `s3:PutObject` on the bucket, and `s3:DeleteObject` if you want the publish service to remove photos. To scan or import an existing bucket, it also needs `s3:ListBucket` and `s3:GetObject`.
 
 ### Cloudflare R2
 
@@ -64,6 +65,7 @@ The IAM user needs `s3:PutObject` on the bucket, and `s3:DeleteObject` if you wa
 | Skip TLS certificate verification | Workaround for the macOS curl/LibreSSL problem with R2. On by default on macOS. Untick it if your curl connects to R2 without it. |
 | Key prefix | Folder inside the bucket, for example `portfolio/2026/` |
 | Put each collection in its own sub-folder | Publish only. Uses the collection name as a sub-folder under the prefix. |
+| Keep the existing file name when re-publishing | Publish only. On by default. A re-publish overwrites the same object, even if the file name, prefix or folder has changed. |
 | Public base URL | Optional, for example `https://img.example.com`. Lets Lightroom link to the published photo. |
 | Upload a thumbnail | Also uploads a resized JPEG to `thumbs/` |
 | Title / Client / Year | If a title is set, a `meta.json` file is uploaded alongside the photos |
@@ -86,9 +88,63 @@ The IAM user needs `s3:PutObject` on the bucket, and `s3:DeleteObject` if you wa
 
 You can create more folders to publish to different prefixes or sub-folders.
 
+## Connecting to a bucket that already has photos (optional)
+
+**Skip this section if you are starting with an empty bucket, or everything in it was published by this plugin.** Nothing here runs unless you choose it from the menu.
+
+A new publish service knows nothing about photos that are already in the bucket, for example ones moved over from Flickr or uploaded by hand. These commands connect them to your catalog.
+
+### Why it helps
+
+- Editing a linked photo and publishing overwrites the existing object, so its URL stays the same and no duplicate appears.
+- Lightroom shows which of your photos are already online.
+- Files that exist only in the bucket can be brought into the catalog and edited.
+
+### Before you start
+
+- Back up your catalog.
+- Set up the publish service, with a folder named **Published**. Link and Import add only to that folder.
+- Check the publish service's **Metadata** settings. Re-publishing replaces the whole file, so keywords or location data that your website reads must be included.
+
+### 1. Scan
+
+Choose **Library > Plug-in Extras > Scan bucket (report only)**. It changes nothing and writes a CSV report to your Desktop. Each file is matched to catalog photos by, in order:
+
+1. Flickr photo ID in the file name, if your catalog still has the Flickr publish service
+2. File name
+3. EXIF capture time, camera and aspect ratio
+
+Only the first 256 KB of each file is downloaded.
+
+| Status | Meaning |
+| --- | --- |
+| `confident` | One clear match |
+| `review` | More than one possible match, or a file name match that the capture time can't confirm |
+| `unmatched` | No matching photo in the catalog |
+
+### 2. Link
+
+Choose **Link matches from scan report** and pick the CSV. Each `confident` row is marked as published. Nothing is uploaded or deleted. Try **Test with 5** first.
+
+To link a `review` row, leave one path in its *catalog photos* column and change its status to `confident`.
+
+Linking assumes the file in the bucket matches the photo as it is now. Edits made since the original upload are not detected.
+
+### 3. Import
+
+Choose **Import unmatched from scan report**, pick the CSV, then pick a permanent folder. Each file is downloaded there, added to the catalog and to a collection called *Imported from bucket*, and marked as published. It is safe to run again after a cancel or a failed download.
+
+You are editing the copy from the bucket, so a resized JPEG gives you less room than an original, and re-publishing compresses it again.
+
+### Private photos
+
+Link and Import leave out any photo with a keyword starting `share:`, whether the keyword is on the catalog photo or embedded in the file. Use this for photos that belong to private collections rather than your public gallery. Scan still lists them.
+
+> **Important:** a linked or imported photo behaves like any other published photo. Removing it from the publish folder and publishing **deletes the file from the bucket**. If a link is wrong, use **Edit > Undo** straight away or restore your catalog backup.
+
 ## How objects are named
 
-Each photo is stored as `<key prefix>[<collection>/]<file name>`, where the file name comes from Lightroom's **File Naming** settings. Thumbnails go to `<dir>/thumbs/<name>.jpg`. Lightroom stores the object key as the published photo ID, so if a key changes on re-publish (renamed file, new prefix), the old object is deleted.
+Each photo is stored as `<key prefix>[<collection>/]<file name>`, where the file name comes from Lightroom's **File Naming** settings. Thumbnails go to `<dir>/thumbs/<name>.jpg`. Lightroom stores the object key as the published photo ID, and by default a re-publish overwrites that same key. If you untick *keep the existing file name*, a changed key (renamed file, new prefix) uploads a new object and deletes the old one.
 
 Two photos with the same file name in the same folder overwrite each other. Use a File Naming template (custom text, sequence number, or original file name plus a suffix) to keep names unique.
 
@@ -109,6 +165,16 @@ Two photos with the same file name in the same folder overwrite each other. Use 
 
 - Deleting a published folder in Lightroom does not delete its files from the bucket.
 - Video export is not supported.
+- Scan, Link and Import use the first S3 publish service and the key prefix set on it.
+- Capture time and camera are read from JPEGs only. Other formats can match only by Flickr ID or file name.
+- The bucket commands have been used on macOS; they are untested on Windows.
+
+## Changelog
+
+### 1.5.0
+
+- New, optional: **Scan bucket**, **Link matches** and **Import unmatched** commands for buckets that already hold photos.
+- New setting, **on by default**: re-publishing keeps the existing file name. Previously a renamed file or new prefix moved the object and deleted the old one. Untick it to get the old behaviour.
 
 ## Credits
 
