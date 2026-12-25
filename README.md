@@ -187,4 +187,4 @@ MIT License — free to use, modify, and distribute. Attribution appreciated but
 
 ---
 
-Developed by [Brent Saltzman](https://brentsaltzman.com)
+Developed by [Brent Saltzman](https://brentsaltzman.com/bringing-cloudflare-r2-publishing-to-lightroom-classic/)
